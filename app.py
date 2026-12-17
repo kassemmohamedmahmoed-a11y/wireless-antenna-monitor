@@ -6,30 +6,141 @@ import plotly.graph_objects as go
 import json
 
 st.set_page_config(
-    page_title="Live Wireless Network & Antenna Monitor",
+    page_title="Wireless Network & Antenna Monitor",
     page_icon="📡",
     layout="wide",
+    initial_sidebar_state="expanded",
 )
 
-st.title("📡 Live Wireless Network & Antenna Monitor")
-st.caption(
-    "Smooth Real-Time Oscilloscope View (No AI) — مع 2D/3D Radiation Pattern و 2D Coverage Map"
+# ---------------------------------------------------------
+# Professional Engineering NOC Styling
+# ---------------------------------------------------------
+st.markdown(
+    """
+    <style>
+      .stApp {
+        background-color: #070b12;
+        background-image:
+          linear-gradient(rgba(56, 189, 248, 0.04) 1px, transparent 1px),
+          linear-gradient(90deg, rgba(56, 189, 248, 0.04) 1px, transparent 1px),
+          radial-gradient(circle at 80% 10%, rgba(14, 165, 233, 0.08), transparent 40%);
+        background-size: 32px 32px, 32px 32px, 100% 100%;
+        color: #e2e8f0;
+      }
+
+      section[data-testid="stSidebar"] {
+        background-color: #0b111d !important;
+        border-right: 1px solid #1e293b;
+      }
+
+      .block-container {
+        padding-top: 1.6rem !important;
+        padding-bottom: 1.5rem !important;
+      }
+
+      .noc-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 14px 20px;
+        margin-bottom: 14px;
+        border-radius: 12px;
+        background: linear-gradient(135deg, rgba(15, 23, 42, 0.92), rgba(11, 17, 29, 0.96));
+        border: 1px solid #1e293b;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+      }
+
+      .noc-title {
+        font-size: 1.55rem;
+        font-weight: 700;
+        letter-spacing: 0.3px;
+        color: #f8fafc;
+        margin: 0;
+      }
+
+      .noc-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        font-size: 0.78rem;
+        font-weight: 600;
+        letter-spacing: 0.8px;
+        color: #38bdf8;
+        background: rgba(56, 189, 248, 0.1);
+        border: 1px solid rgba(56, 189, 248, 0.35);
+        padding: 5px 12px;
+        border-radius: 999px;
+      }
+
+      .noc-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: #22c55e;
+        box-shadow: 0 0 8px #22c55e;
+      }
+
+      .stTabs [data-baseweb="tab-list"] {
+        gap: 8px;
+        border-bottom: 1px solid #1e293b;
+        padding-bottom: 4px;
+      }
+
+      .stTabs [data-baseweb="tab"] {
+        background: rgba(15, 23, 42, 0.55);
+        border: 1px solid #1e293b;
+        border-radius: 8px 8px 0 0;
+        color: #94a3b8;
+        font-weight: 600;
+        padding: 8px 18px;
+      }
+
+      .stTabs [aria-selected="true"] {
+        background: rgba(56, 189, 248, 0.12) !important;
+        border-color: #38bdf8 !important;
+        color: #f8fafc !important;
+      }
+
+      div[data-testid="stAlert"] {
+        background: rgba(15, 23, 42, 0.85);
+        border: 1px solid #1e293b;
+        border-radius: 10px;
+      }
+
+      .stDownloadButton button {
+        background: linear-gradient(135deg, #0284c7, #0369a1);
+        color: #ffffff;
+        border: 1px solid #38bdf8;
+        border-radius: 8px;
+        font-weight: 600;
+      }
+      .stDownloadButton button:hover {
+        background: linear-gradient(135deg, #0ea5e9, #0284c7);
+      }
+
+      #MainMenu, footer { visibility: hidden; }
+    </style>
+
+    <div class="noc-header">
+      <div class="noc-title">Wireless Network &amp; Antenna Monitor</div>
+      <div class="noc-badge"><span class="noc-dot"></span> LIVE TELEMETRY</div>
+    </div>
+    """,
+    unsafe_allow_html=True,
 )
 
 # ---------------------------------------------------------
 # Sidebar Controls
 # ---------------------------------------------------------
-st.sidebar.header("⚙️ Antenna & Scenario Settings")
-
+st.sidebar.markdown("### Antenna Configuration")
 antenna_type = st.sidebar.selectbox(
     "Antenna Type",
     ["Microstrip Patch (Directional)", "Dipole (Omnidirectional)", "Sector Antenna (High-Gain)"],
 )
-frequency_ghz = st.sidebar.selectbox("Operating Frequency (GHz)", [2.4, 3.5, 5.8], index=0)
-tx_power_dbm = st.sidebar.slider("Transmit Power (dBm)", min_value=10, max_value=30, value=20, step=1)
-
+frequency_ghz = st.sidebar.selectbox("Frequency (GHz)", [2.4, 3.5, 5.8], index=0)
+tx_power_dbm = st.sidebar.slider("Transmit Power (dBm)", 10, 30, 20, step=1)
 scenario = st.sidebar.selectbox(
-    "Active Fault Scenario",
+    "Fault Scenario",
     [
         "Auto-Mix Random Faults",
         "Normal Operation",
@@ -39,11 +150,10 @@ scenario = st.sidebar.selectbox(
     ],
     index=0,
 )
-
-tilt_angle = st.sidebar.slider("Simulated Misalignment Tilt (°)", -60, 60, 0, step=5)
+tilt_angle = st.sidebar.slider("Misalignment Tilt (°)", -60, 60, 0, step=5)
 
 st.sidebar.markdown("---")
-st.sidebar.header("🚨 Detection Thresholds (No AI)")
+st.sidebar.markdown("### Alert Thresholds")
 sig_thresh = st.sidebar.slider("Min Signal Strength (dBm)", -100, -45, -80)
 snr_thresh = st.sidebar.slider("Min SNR (dB)", 0, 25, 14)
 loss_thresh = st.sidebar.slider("Max Packet Loss (%)", 1.0, 20.0, 5.0, step=0.5)
@@ -51,7 +161,8 @@ lat_thresh = st.sidebar.slider("Max Latency (ms)", 20, 200, 80, step=5)
 z_thresh = st.sidebar.slider("Z-Score Threshold (σ)", 1.5, 4.0, 2.5, step=0.1)
 
 st.sidebar.markdown("---")
-scroll_speed = st.sidebar.slider("Live Wave Speed", 1, 5, 2)
+st.sidebar.markdown("### Stream Control")
+scroll_speed = st.sidebar.slider("Wave Speed", 1, 5, 2)
 
 # ---------------------------------------------------------
 # Realistic Link Budget Baseline (50 m)
@@ -86,7 +197,7 @@ def calc_pattern(angle_rad, ant_type, shift_deg=0.0):
         return pat * 0.95 + 0.05
 
 # ---------------------------------------------------------
-# Snapshot Dataset for Tabs 2, 3, 4 (CSV & Alerts Table)
+# Snapshot Dataset for Alerts Log & CSV
 # ---------------------------------------------------------
 rng = np.random.default_rng(42)
 n_points = 120
@@ -169,14 +280,14 @@ gain_penalty_db = min(10.0, active_fault_ratio * 15.0 + tilt_loss_db * 0.4)
 # ---------------------------------------------------------
 tab1, tab2, tab3, tab4 = st.tabs(
     [
-        "📈 Live Smooth Stream (Real-Time)",
-        "📶 Antenna Radiation Pattern (2D & 3D)",
-        "🗺️ 2D Coverage Map",
-        "🚨 Alerts Log & Dataset",
+        "Real-Time Telemetry",
+        "Radiation Pattern",
+        "Coverage Map",
+        "Alerts & Export",
     ]
 )
 
-# ---------- TAB 1: SILKY-SMOOTH 60 FPS HTML5 CANVAS ----------
+# ---------- TAB 1: SILKY-SMOOTH 60 FPS CANVAS ----------
 with tab1:
     cfg = {
         "sigBase": float(eff_sig_base),
@@ -194,52 +305,65 @@ with tab1:
     <html>
     <head>
       <style>
-        * {{ box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }}
-        body {{ margin: 0; padding: 4px; background: transparent; color: #f0f2f6; }}
+        * {{ box-sizing: border-box; font-family: 'Inter', system-ui, -apple-system, sans-serif; }}
+        body {{ margin: 0; padding: 2px; background: transparent; color: #e2e8f0; }}
         .banner {{
-          padding: 10px 14px;
+          padding: 10px 16px;
           border-radius: 10px;
-          margin-bottom: 12px;
-          font-size: 14px;
+          margin-bottom: 14px;
+          font-size: 13.5px;
           font-weight: 600;
+          letter-spacing: 0.2px;
           display: flex;
           justify-content: space-between;
           align-items: center;
-          border: 1px solid #2e3440;
-          background: #132a1c;
-          color: #6ee7b7;
+          border: 1px solid rgba(34, 197, 94, 0.35);
+          background: rgba(15, 23, 42, 0.85);
+          color: #4ade80;
+          box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
         }}
         .banner.alert {{
-          background: #331418;
+          background: rgba(69, 10, 10, 0.72);
           color: #fca5a5;
-          border-color: #7f1d1d;
+          border-color: rgba(239, 68, 68, 0.55);
         }}
         .grid {{
           display: grid;
           grid-template-columns: 1fr 1fr;
-          gap: 12px;
+          gap: 14px;
         }}
         .card {{
-          background: #0e1117;
-          border: 1px solid #262730;
-          border-radius: 10px;
-          padding: 10px 12px 6px 12px;
+          background: linear-gradient(180deg, rgba(15, 23, 42, 0.92), rgba(9, 14, 24, 0.96));
+          border: 1px solid #1e293b;
+          border-radius: 12px;
+          padding: 12px 14px 8px 14px;
+          box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
         }}
         .card-head {{
           display: flex;
           justify-content: space-between;
           align-items: baseline;
-          margin-bottom: 4px;
+          margin-bottom: 6px;
         }}
-        .title {{ font-size: 13px; color: #cbd5e1; font-weight: 600; }}
-        .val {{ font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }}
-        canvas {{ width: 100%; height: 170px; display: block; }}
+        .title {{
+          font-size: 12.5px;
+          text-transform: uppercase;
+          letter-spacing: 0.6px;
+          color: #94a3b8;
+          font-weight: 600;
+        }}
+        .val {{
+          font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+          font-size: 16px;
+          font-weight: 700;
+        }}
+        canvas {{ width: 100%; height: 175px; display: block; }}
       </style>
     </head>
     <body>
       <div id="statusBanner" class="banner">
-        <span id="statusText">🟢 LIVE — Healthy Operation</span>
-        <span id="clockText" style="font-size:12px;opacity:0.85;"></span>
+        <span id="statusText">● HEALTHY OPERATION</span>
+        <span id="clockText" style="font-family:ui-monospace,monospace;font-size:12px;opacity:0.85;"></span>
       </div>
 
       <div class="grid">
@@ -253,7 +377,7 @@ with tab1:
         <div class="card">
           <div class="card-head">
             <span class="title">SNR (dB)</span>
-            <span id="v_snr" class="val" style="color:#4ade80;">--</span>
+            <span id="v_snr" class="val" style="color:#34d399;">--</span>
           </div>
           <canvas id="c_snr"></canvas>
         </div>
@@ -267,7 +391,7 @@ with tab1:
         <div class="card">
           <div class="card-head">
             <span class="title">Latency (ms)</span>
-            <span id="v_lat" class="val" style="color:#c084fc;">--</span>
+            <span id="v_lat" class="val" style="color:#a78bfa;">--</span>
           </div>
           <canvas id="c_lat"></canvas>
         </div>
@@ -276,7 +400,6 @@ with tab1:
       <script>
         const CFG = {json.dumps(cfg)};
         const BUFFER = 180;
-
         let t = 0;
         let activeFault = "none";
         let faultTimer = 0;
@@ -299,7 +422,6 @@ with tab1:
           }} else if (CFG.scenario === "Network Congestion") {{
             activeFault = "cong";
           }} else {{
-            // Auto-Mix Random Faults
             if (faultTimer <= 0) {{
               const r = Math.random();
               if (r < 0.14) {{ activeFault = "misalign"; faultTimer = 45; }}
@@ -311,52 +433,44 @@ with tab1:
             }}
           }}
 
-          // Smooth organic waveform + gentle noise
           let sig = CFG.sigBase + Math.sin(t) * 1.4 + Math.cos(t * 2.3) * 0.6 + (Math.random() - 0.5) * 1.2;
           let snr = CFG.snrBase + Math.cos(t * 0.9) * 1.1 + (Math.random() - 0.5) * 0.9;
           let loss = 0.9 + Math.abs(Math.sin(t * 0.6)) * 0.5 + (Math.random() - 0.5) * 0.3;
           let lat = 28 + Math.sin(t * 1.1) * 4.5 + (Math.random() - 0.5) * 3.0;
 
-          // Smoothly transition into fault level
           const targetSigDrop = activeFault === "misalign" ? 21 : 0;
           const targetSnrDrop = activeFault === "misalign" ? 16 : (activeFault === "interf" ? 15 : 0);
           const targetLossAdd = activeFault === "cong" ? 9.5 : (activeFault === "misalign" ? 7.5 : (activeFault === "interf" ? 6.5 : 0));
           const targetLatAdd  = activeFault === "cong" ? 85 : (activeFault === "misalign" ? 35 : (activeFault === "interf" ? 22 : 0));
 
-          const prevSig = data.sig[BUFFER - 1];
-          const prevSnr = data.snr[BUFFER - 1];
-          const prevLoss = data.loss[BUFFER - 1];
-          const prevLat = data.lat[BUFFER - 1];
-
-          sig  = prevSig  * 0.72 + (sig - targetSigDrop)   * 0.28;
-          snr  = prevSnr  * 0.72 + (snr - targetSnrDrop)   * 0.28;
-          loss = prevLoss * 0.72 + (loss + targetLossAdd)  * 0.28;
-          lat  = prevLat  * 0.72 + (lat + targetLatAdd)    * 0.28;
+          sig  = data.sig[BUFFER - 1]  * 0.72 + (sig - targetSigDrop)  * 0.28;
+          snr  = data.snr[BUFFER - 1]  * 0.72 + (snr - targetSnrDrop)  * 0.28;
+          loss = data.loss[BUFFER - 1] * 0.72 + (loss + targetLossAdd) * 0.28;
+          lat  = data.lat[BUFFER - 1]  * 0.72 + (lat + targetLatAdd)   * 0.28;
 
           loss = Math.max(0.1, Math.min(30, loss));
           lat = Math.max(8, Math.min(180, lat));
 
-          data.sig.push(sig);  data.sig.shift();
-          data.snr.push(snr);  data.snr.shift();
+          data.sig.push(sig);   data.sig.shift();
+          data.snr.push(snr);   data.snr.shift();
           data.loss.push(loss); data.loss.shift();
-          data.lat.push(lat);  data.lat.shift();
+          data.lat.push(lat);   data.lat.shift();
 
-          // Live rule-based classification
           const sigBad  = sig  < CFG.sigThresh;
           const snrBad  = snr  < CFG.snrThresh;
           const lossBad = loss > CFG.lossThresh;
           const latBad  = lat  > CFG.latThresh;
 
-          let msg = "🟢 LIVE — Healthy Operation";
+          let msg = "● HEALTHY OPERATION";
           let isAlert = false;
           if (sigBad && snrBad) {{
-            msg = "🚨 ALERT: Weak Signal / Antenna Misalignment"; isAlert = true;
+            msg = "▲ ALERT — Weak Signal / Antenna Misalignment"; isAlert = true;
           }} else if (!sigBad && snrBad) {{
-            msg = "🚨 ALERT: RF Interference (Good Signal, Low SNR)"; isAlert = true;
+            msg = "▲ ALERT — RF Interference Detected"; isAlert = true;
           }} else if (!sigBad && !snrBad && (lossBad || latBad)) {{
-            msg = "🚨 ALERT: Network Congestion (High Loss / Latency)"; isAlert = true;
+            msg = "▲ ALERT — Network Congestion (High Loss / Latency)"; isAlert = true;
           }} else if (sigBad || lossBad || latBad) {{
-            msg = "🚨 ALERT: Threshold Violation"; isAlert = true;
+            msg = "▲ ALERT — Threshold Violation"; isAlert = true;
           }}
 
           const banner = document.getElementById("statusBanner");
@@ -370,7 +484,7 @@ with tab1:
           document.getElementById("v_lat").textContent  = lat.toFixed(1) + " ms";
         }}
 
-        function drawPlot(canvasId, series, minY, maxY, color, thresh, isLowBad) {{
+        function drawPlot(canvasId, series, minY, maxY, color, glowRgba, thresh, isLowBad) {{
           const canvas = document.getElementById(canvasId);
           const dpr = window.devicePixelRatio || 1;
           const rect = canvas.getBoundingClientRect();
@@ -387,14 +501,13 @@ with tab1:
           const padL = 38, padR = 8, padT = 8, padB = 10;
           const plotW = W - padL - padR;
           const plotH = H - padT - padB;
-
           const toY = (v) => padT + plotH * (1 - (v - minY) / (maxY - minY));
 
-          // Subtle grid lines
-          ctx.strokeStyle = "#1f2937";
+          // Engineering grid
+          ctx.strokeStyle = "rgba(51, 65, 85, 0.45)";
           ctx.lineWidth = 1;
-          ctx.fillStyle = "#94a3b8";
-          ctx.font = "10px system-ui";
+          ctx.fillStyle = "#64748b";
+          ctx.font = "10px ui-monospace, monospace";
           for (let i = 0; i <= 4; i++) {{
             const y = padT + (plotH * i) / 4;
             const val = maxY - ((maxY - minY) * i) / 4;
@@ -405,19 +518,37 @@ with tab1:
             ctx.fillText(val.toFixed(0), 2, y + 3);
           }}
 
-          // Threshold dashed line
+          // Threshold line
           const ty = Math.max(padT, Math.min(H - padB, toY(thresh)));
           ctx.save();
-          ctx.setLineDash([5, 5]);
-          ctx.strokeStyle = "#ef4444";
-          ctx.lineWidth = 1.5;
+          ctx.setLineDash([5, 4]);
+          ctx.strokeStyle = "rgba(239, 68, 68, 0.85)";
+          ctx.lineWidth = 1.4;
           ctx.beginPath();
           ctx.moveTo(padL, ty);
           ctx.lineTo(W - padR, ty);
           ctx.stroke();
           ctx.restore();
 
-          // Smooth moving line
+          // Soft area gradient under curve
+          const grad = ctx.createLinearGradient(0, padT, 0, H - padB);
+          grad.addColorStop(0, glowRgba);
+          grad.addColorStop(1, "rgba(0, 0, 0, 0)");
+
+          ctx.beginPath();
+          for (let i = 0; i < series.length; i++) {{
+            const x = padL + (plotW * i) / (series.length - 1);
+            const y = Math.max(padT, Math.min(H - padB, toY(series[i])));
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          }}
+          ctx.lineTo(W - padR, H - padB);
+          ctx.lineTo(padL, H - padB);
+          ctx.closePath();
+          ctx.fillStyle = grad;
+          ctx.fill();
+
+          // Crisp line
           ctx.beginPath();
           ctx.strokeStyle = color;
           ctx.lineWidth = 2.2;
@@ -429,7 +560,7 @@ with tab1:
           }}
           ctx.stroke();
 
-          // Red anomaly markers
+          // Anomaly dots
           ctx.fillStyle = "#ef4444";
           for (let i = 0; i < series.length; i += 3) {{
             const v = series[i];
@@ -452,10 +583,10 @@ with tab1:
           if (frameCount % stepEvery === 0) {{
             nextState();
           }}
-          drawPlot("c_sig",  data.sig,  -105, -40, "#38bdf8", CFG.sigThresh,  true);
-          drawPlot("c_snr",  data.snr,     0,  40, "#4ade80", CFG.snrThresh,  true);
-          drawPlot("c_loss", data.loss,    0,  22, "#fb923c", CFG.lossThresh, false);
-          drawPlot("c_lat",  data.lat,     0, 170, "#c084fc", CFG.latThresh,  false);
+          drawPlot("c_sig",  data.sig,  -105, -40, "#38bdf8", "rgba(56,189,248,0.18)", CFG.sigThresh,  true);
+          drawPlot("c_snr",  data.snr,     0,  40, "#34d399", "rgba(52,211,153,0.18)", CFG.snrThresh,  true);
+          drawPlot("c_loss", data.loss,    0,  22, "#fb923c", "rgba(251,146,60,0.18)", CFG.lossThresh, false);
+          drawPlot("c_lat",  data.lat,     0, 170, "#a78bfa", "rgba(167,139,250,0.18)", CFG.latThresh, false);
           requestAnimationFrame(loop);
         }}
         loop();
@@ -463,11 +594,10 @@ with tab1:
     </body>
     </html>
     """
-    components.html(html_code, height=475, scrolling=False)
+    components.html(html_code, height=500, scrolling=False)
 
 # ---------- TAB 2: 2D & 3D RADIATION PATTERN ----------
 with tab2:
-    st.subheader(f"{antenna_type} — {frequency_ghz} GHz")
     col_2d, col_3d = st.columns(2)
     theta_deg = np.linspace(0, 360, 361)
     theta_rad = np.deg2rad(theta_deg)
@@ -487,8 +617,8 @@ with tab2:
                 r=healthy_r,
                 theta=theta_deg,
                 mode="lines",
-                name="Healthy Baseline",
-                line=dict(color="#1f77b4", dash="dash", width=2),
+                name="Baseline",
+                line=dict(color="#38bdf8", dash="dash", width=2),
             )
         )
         fig_polar.add_trace(
@@ -497,15 +627,22 @@ with tab2:
                 theta=theta_deg,
                 mode="lines",
                 fill="toself",
-                fillcolor="rgba(255, 99, 71, 0.25)",
-                name="Current State",
-                line=dict(color="tomato", width=2.5),
+                fillcolor="rgba(244, 63, 94, 0.22)",
+                name="Active",
+                line=dict(color="#fb7185", width=2.5),
             )
         )
         fig_polar.update_layout(
-            title="2D Azimuth Radiation Pattern",
-            height=440,
-            margin=dict(l=30, r=30, t=50, b=30),
+            title=dict(text="2D Azimuth Pattern", font=dict(color="#e2e8f0", size=14)),
+            paper_bgcolor="rgba(15, 23, 42, 0.82)",
+            font=dict(color="#94a3b8"),
+            polar=dict(
+                bgcolor="rgba(9, 14, 24, 0.9)",
+                radialaxis=dict(gridcolor="#1e293b", linecolor="#334155"),
+                angularaxis=dict(gridcolor="#1e293b", linecolor="#334155"),
+            ),
+            height=450,
+            margin=dict(l=35, r=35, t=50, b=30),
         )
         st.plotly_chart(fig_polar, use_container_width=True)
 
@@ -528,9 +665,7 @@ with tab2:
         fig_3d = go.Figure(
             data=[
                 go.Surface(
-                    x=X,
-                    y=Y,
-                    z=Z,
+                    x=X, y=Y, z=Z,
                     surfacecolor=R,
                     colorscale="Turbo",
                     showscale=False,
@@ -538,20 +673,23 @@ with tab2:
             ]
         )
         fig_3d.update_layout(
-            title="3D Radiation Lobe Shape",
-            height=440,
+            title=dict(text="3D Radiation Lobe", font=dict(color="#e2e8f0", size=14)),
+            paper_bgcolor="rgba(15, 23, 42, 0.82)",
+            font=dict(color="#94a3b8"),
+            scene=dict(
+                xaxis=dict(backgroundcolor="#0b111d", gridcolor="#1e293b"),
+                yaxis=dict(backgroundcolor="#0b111d", gridcolor="#1e293b"),
+                zaxis=dict(backgroundcolor="#0b111d", gridcolor="#1e293b"),
+            ),
+            height=450,
             margin=dict(l=10, r=10, t=50, b=10),
         )
         st.plotly_chart(fig_3d, use_container_width=True)
 
-    st.info(
-        f"**Effective Gain Penalty:** `{gain_penalty_db:.2f} dB` | "
-        f"**Misalignment Tilt:** `{tilt_angle}°`"
-    )
+    st.info(f"Gain Penalty: **{gain_penalty_db:.2f} dB**  |  Tilt Angle: **{tilt_angle}°**  |  Antenna: **{antenna_type}**  |  Frequency: **{frequency_ghz} GHz**")
 
 # ---------- TAB 3: 2D COVERAGE HEATMAP ----------
 with tab3:
-    st.subheader("2D Signal Coverage Heatmap (100m × 100m Area)")
     grid = np.linspace(-50, 50, 71)
     XX, YY = np.meshgrid(grid, grid)
     dist = np.maximum(np.sqrt(XX**2 + YY**2), 2.0)
@@ -573,26 +711,30 @@ with tab3:
     )
     fig_hm.add_trace(
         go.Scatter(
-            x=[0],
-            y=[0],
+            x=[0], y=[0],
             mode="markers+text",
-            text=["Antenna"],
+            text=["TX"],
             textposition="top center",
-            marker=dict(color="red", size=12, symbol="x"),
+            textfont=dict(color="#f8fafc", size=12),
+            marker=dict(color="#ef4444", size=12, symbol="x"),
             showlegend=False,
         )
     )
     fig_hm.update_layout(
-        xaxis_title="X Position (m)",
-        yaxis_title="Y Position (m)",
-        height=500,
-        margin=dict(l=20, r=20, t=30, b=20),
+        title=dict(text="Signal Coverage Map (100m × 100m)", font=dict(color="#e2e8f0", size=14)),
+        paper_bgcolor="rgba(15, 23, 42, 0.82)",
+        plot_bgcolor="#0b111d",
+        font=dict(color="#94a3b8"),
+        xaxis=dict(title="X Position (m)", gridcolor="#1e293b"),
+        yaxis=dict(title="Y Position (m)", gridcolor="#1e293b"),
+        height=520,
+        margin=dict(l=30, r=20, t=48, b=30),
     )
     st.plotly_chart(fig_hm, use_container_width=True)
 
-# ---------- TAB 4: ALERTS LOG & DATASET ----------
+# ---------- TAB 4: ALERTS LOG & EXPORT ----------
 with tab4:
-    st.subheader(f"Detected Alerts Snapshot ({len(anomalies_df)} events / {len(df)} samples)")
+    st.markdown(f"#### Detected Events: **{len(anomalies_df)}** / {len(df)}")
     if len(anomalies_df) > 0:
         st.dataframe(
             anomalies_df[
@@ -608,11 +750,11 @@ with tab4:
             use_container_width=True,
         )
     else:
-        st.success("No anomalies detected under current thresholds!")
+        st.success("No anomalies detected under current thresholds.")
 
     csv_data = df.to_csv(index=False).encode("utf-8")
     st.download_button(
-        label="⬇️ Download Full Dataset (CSV)",
+        label="Download Dataset (CSV)",
         data=csv_data,
         file_name="wireless_network_antenna_dataset.csv",
         mime="text/csv",
