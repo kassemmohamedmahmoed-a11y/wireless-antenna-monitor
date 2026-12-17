@@ -1,8 +1,9 @@
 import streamlit as st
+import streamlit.components.v1 as components
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
-from plotly.subplots import make_subplots
+import json
 
 st.set_page_config(
     page_title="Live Wireless Network & Antenna Monitor",
@@ -12,22 +13,12 @@ st.set_page_config(
 
 st.title("📡 Live Wireless Network & Antenna Monitor")
 st.caption(
-    "Real-Time Streaming Simulation — Rule-Based & Statistical Anomaly Detection (No AI)"
+    "Smooth Real-Time Oscilloscope View (No AI) — مع 2D/3D Radiation Pattern و 2D Coverage Map"
 )
 
 # ---------------------------------------------------------
 # Sidebar Controls
 # ---------------------------------------------------------
-st.sidebar.header("🔴 Live Streaming Control")
-live_mode = st.sidebar.toggle("Live Mode (Real-Time)", value=True)
-update_interval = st.sidebar.slider("Update Interval (seconds)", 1, 5, 2)
-max_points = st.sidebar.slider("Visible Window (points)", 30, 120, 60, step=10)
-
-if st.sidebar.button("🔄 Reset Live Data"):
-    st.session_state.pop("live_df", None)
-    st.rerun()
-
-st.sidebar.markdown("---")
 st.sidebar.header("⚙️ Antenna & Scenario Settings")
 
 antenna_type = st.sidebar.selectbox(
@@ -38,15 +29,15 @@ frequency_ghz = st.sidebar.selectbox("Operating Frequency (GHz)", [2.4, 3.5, 5.8
 tx_power_dbm = st.sidebar.slider("Transmit Power (dBm)", min_value=10, max_value=30, value=20, step=1)
 
 scenario = st.sidebar.selectbox(
-    "Active Fault Scenario (Live)",
+    "Active Fault Scenario",
     [
-        "Normal Operation",
         "Auto-Mix Random Faults",
+        "Normal Operation",
         "Antenna Misalignment / Coverage Drop",
         "RF Interference",
         "Network Congestion",
     ],
-    index=1,
+    index=0,
 )
 
 tilt_angle = st.sidebar.slider("Simulated Misalignment Tilt (°)", -60, 60, 0, step=5)
@@ -59,8 +50,11 @@ loss_thresh = st.sidebar.slider("Max Packet Loss (%)", 1.0, 20.0, 5.0, step=0.5)
 lat_thresh = st.sidebar.slider("Max Latency (ms)", 20, 200, 80, step=5)
 z_thresh = st.sidebar.slider("Z-Score Threshold (σ)", 1.5, 4.0, 2.5, step=0.1)
 
+st.sidebar.markdown("---")
+scroll_speed = st.sidebar.slider("Live Wave Speed", 1, 5, 2)
+
 # ---------------------------------------------------------
-# Antenna Gain & Realistic Link Budget Baseline (50 m)
+# Realistic Link Budget Baseline (50 m)
 # ---------------------------------------------------------
 gain_map = {
     "Microstrip Patch (Directional)": 8.0,
@@ -70,13 +64,15 @@ gain_map = {
 base_gain_dbi = gain_map[antenna_type]
 
 fspl_50m = 20 * np.log10(50) + 20 * np.log10(frequency_ghz * 1e9) - 147.55
-# Includes ~18 dB real-world fading/wall/cable loss
 baseline_rssi = tx_power_dbm + base_gain_dbi - fspl_50m - 18.0
 baseline_snr = max(16.0, baseline_rssi + 90.0)
 
 tilt_loss_db = 0.0
 if antenna_type != "Dipole (Omnidirectional)":
     tilt_loss_db = min(22.0, (abs(tilt_angle) / 60.0) ** 1.4 * 22.0)
+
+eff_sig_base = baseline_rssi - tilt_loss_db
+eff_snr_base = baseline_snr - tilt_loss_db * 0.85
 
 def calc_pattern(angle_rad, ant_type, shift_deg=0.0):
     a = angle_rad - np.deg2rad(shift_deg)
@@ -90,341 +86,516 @@ def calc_pattern(angle_rad, ant_type, shift_deg=0.0):
         return pat * 0.95 + 0.05
 
 # ---------------------------------------------------------
-# Live Sample Generator
+# Snapshot Dataset for Tabs 2, 3, 4 (CSV & Alerts Table)
 # ---------------------------------------------------------
-def generate_one_sample(timestamp=None):
-    if timestamp is None:
-        timestamp = pd.Timestamp.now()
+rng = np.random.default_rng(42)
+n_points = 120
+timestamps = pd.date_range(end=pd.Timestamp.now().floor("s"), periods=n_points, freq="5s")
 
-    sig = baseline_rssi - tilt_loss_db + np.random.normal(0, 1.5)
-    snr_val = baseline_snr - tilt_loss_db * 0.85 + np.random.normal(0, 1.1)
-    loss_val = float(np.clip(0.9 + np.random.normal(0, 0.35), 0.1, 100.0))
-    lat_val = float(np.clip(28.0 + np.random.normal(0, 4.0), 8.0, 500.0))
+signal = eff_sig_base + rng.normal(0, 1.5, n_points)
+snr = eff_snr_base + rng.normal(0, 1.1, n_points)
+packet_loss = np.clip(0.9 + rng.normal(0, 0.35, n_points), 0.1, 100.0)
+latency = np.clip(28.0 + rng.normal(0, 4.0, n_points), 8.0, 500.0)
 
-    active_sc = scenario
-    if scenario == "Auto-Mix Random Faults":
-        p = np.random.rand()
-        if p < 0.12:
-            active_sc = "Antenna Misalignment / Coverage Drop"
-        elif p < 0.24:
-            active_sc = "RF Interference"
-        elif p < 0.36:
-            active_sc = "Network Congestion"
-        else:
-            active_sc = "Normal Operation"
+if scenario == "Antenna Misalignment / Coverage Drop":
+    signal[45:75] -= rng.uniform(16, 24, 30)
+    snr[45:75] -= rng.uniform(12, 18, 30)
+    packet_loss[45:75] += rng.uniform(6, 14, 30)
+    latency[45:75] += rng.uniform(25, 55, 30)
+elif scenario == "RF Interference":
+    snr[40:70] -= rng.uniform(13, 19, 30)
+    packet_loss[40:70] += rng.uniform(5, 11, 30)
+    latency[40:70] += rng.uniform(15, 35, 30)
+elif scenario == "Network Congestion":
+    latency[50:85] += rng.uniform(65, 120, 35)
+    packet_loss[50:85] += rng.uniform(7, 15, 35)
+elif scenario == "Auto-Mix Random Faults":
+    signal[20:38] -= rng.uniform(16, 22, 18)
+    snr[20:38] -= rng.uniform(12, 17, 18)
+    packet_loss[20:38] += rng.uniform(5, 12, 18)
+    snr[55:72] -= rng.uniform(13, 18, 17)
+    packet_loss[55:72] += rng.uniform(5, 10, 17)
+    latency[88:108] += rng.uniform(65, 115, 20)
+    packet_loss[88:108] += rng.uniform(6, 13, 20)
 
-    if active_sc == "Antenna Misalignment / Coverage Drop":
-        sig -= np.random.uniform(16, 24)
-        snr_val -= np.random.uniform(12, 18)
-        loss_val += np.random.uniform(6, 13)
-        lat_val += np.random.uniform(25, 55)
-    elif active_sc == "RF Interference":
-        snr_val -= np.random.uniform(13, 19)
-        loss_val += np.random.uniform(5, 11)
-        lat_val += np.random.uniform(15, 35)
-    elif active_sc == "Network Congestion":
-        lat_val += np.random.uniform(65, 125)
-        loss_val += np.random.uniform(7, 15)
+df = pd.DataFrame(
+    {
+        "Timestamp": timestamps,
+        "Signal_Strength_dBm": np.round(signal, 2),
+        "SNR_dB": np.round(snr, 2),
+        "Packet_Loss_pct": np.round(np.clip(packet_loss, 0, 100), 2),
+        "Latency_ms": np.round(np.clip(latency, 5, 500), 2),
+    }
+)
 
-    return {
-        "Timestamp": timestamp,
-        "Signal_Strength_dBm": round(float(sig), 2),
-        "SNR_dB": round(float(snr_val), 2),
-        "Packet_Loss_pct": round(float(np.clip(loss_val, 0, 100)), 2),
-        "Latency_ms": round(float(np.clip(lat_val, 5, 500)), 2),
+for col in ["Signal_Strength_dBm", "SNR_dB", "Packet_Loss_pct", "Latency_ms"]:
+    rm = df[col].rolling(window=15, min_periods=5).mean()
+    rs = df[col].rolling(window=15, min_periods=5).std().replace(0, np.nan)
+    df[f"{col}_Z"] = ((df[col] - rm) / rs).fillna(0.0).abs()
+
+def classify_row(row):
+    sig_bad = row["Signal_Strength_dBm"] < sig_thresh
+    snr_bad = row["SNR_dB"] < snr_thresh
+    loss_bad = row["Packet_Loss_pct"] > loss_thresh
+    lat_bad = row["Latency_ms"] > lat_thresh
+    z_bad = (
+        row["Signal_Strength_dBm_Z"] > z_thresh
+        or row["SNR_dB_Z"] > z_thresh
+        or row["Packet_Loss_pct_Z"] > z_thresh
+        or row["Latency_ms_Z"] > z_thresh
+    )
+    if sig_bad and snr_bad:
+        return "Anomaly", "Weak Signal / Antenna Misalignment"
+    if (not sig_bad) and snr_bad:
+        return "Anomaly", "RF Interference (Good Signal, Low SNR)"
+    if (not sig_bad) and (not snr_bad) and (loss_bad or lat_bad):
+        return "Anomaly", "Network Congestion (High Loss/Latency)"
+    if sig_bad or loss_bad or lat_bad:
+        return "Anomaly", "Threshold Violation"
+    if z_bad:
+        return "Anomaly", "Statistical Spike (Z-Score)"
+    return "Normal", "Healthy Operation"
+
+res = df.apply(classify_row, axis=1)
+df["Status"] = [r[0] for r in res]
+df["Probable_Cause"] = [r[1] for r in res]
+anomalies_df = df[df["Status"] == "Anomaly"].copy()
+
+active_fault_ratio = len(anomalies_df) / len(df)
+gain_penalty_db = min(10.0, active_fault_ratio * 15.0 + tilt_loss_db * 0.4)
+
+# ---------------------------------------------------------
+# Tabs
+# ---------------------------------------------------------
+tab1, tab2, tab3, tab4 = st.tabs(
+    [
+        "📈 Live Smooth Stream (Real-Time)",
+        "📶 Antenna Radiation Pattern (2D & 3D)",
+        "🗺️ 2D Coverage Map",
+        "🚨 Alerts Log & Dataset",
+    ]
+)
+
+# ---------- TAB 1: SILKY-SMOOTH 60 FPS HTML5 CANVAS ----------
+with tab1:
+    cfg = {
+        "sigBase": float(eff_sig_base),
+        "snrBase": float(eff_snr_base),
+        "sigThresh": float(sig_thresh),
+        "snrThresh": float(snr_thresh),
+        "lossThresh": float(loss_thresh),
+        "latThresh": float(lat_thresh),
+        "scenario": scenario,
+        "speed": int(scroll_speed),
     }
 
-# Initialize buffer once with 30 starting points so charts look full immediately
-if "live_df" not in st.session_state:
-    now = pd.Timestamp.now()
-    init_rows = [
-        generate_one_sample(now - pd.Timedelta(seconds=(30 - i) * update_interval))
-        for i in range(30)
-    ]
-    st.session_state["live_df"] = pd.DataFrame(init_rows)
+    html_code = f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+      <style>
+        * {{ box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }}
+        body {{ margin: 0; padding: 4px; background: transparent; color: #f0f2f6; }}
+        .banner {{
+          padding: 10px 14px;
+          border-radius: 10px;
+          margin-bottom: 12px;
+          font-size: 14px;
+          font-weight: 600;
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          border: 1px solid #2e3440;
+          background: #132a1c;
+          color: #6ee7b7;
+        }}
+        .banner.alert {{
+          background: #331418;
+          color: #fca5a5;
+          border-color: #7f1d1d;
+        }}
+        .grid {{
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 12px;
+        }}
+        .card {{
+          background: #0e1117;
+          border: 1px solid #262730;
+          border-radius: 10px;
+          padding: 10px 12px 6px 12px;
+        }}
+        .card-head {{
+          display: flex;
+          justify-content: space-between;
+          align-items: baseline;
+          margin-bottom: 4px;
+        }}
+        .title {{ font-size: 13px; color: #cbd5e1; font-weight: 600; }}
+        .val {{ font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }}
+        canvas {{ width: 100%; height: 170px; display: block; }}
+      </style>
+    </head>
+    <body>
+      <div id="statusBanner" class="banner">
+        <span id="statusText">🟢 LIVE — Healthy Operation</span>
+        <span id="clockText" style="font-size:12px;opacity:0.85;"></span>
+      </div>
 
-# ---------------------------------------------------------
-# Anomaly Classification (Rule-Based + Rolling Z-Score)
-# ---------------------------------------------------------
-def analyze_dataframe(df_in):
-    df = df_in.copy()
-    window = 12
-    for col in ["Signal_Strength_dBm", "SNR_dB", "Packet_Loss_pct", "Latency_ms"]:
-        rmean = df[col].rolling(window=window, min_periods=4).mean()
-        rstd = df[col].rolling(window=window, min_periods=4).std().replace(0, np.nan)
-        df[f"{col}_Z"] = ((df[col] - rmean) / rstd).fillna(0.0).abs()
+      <div class="grid">
+        <div class="card">
+          <div class="card-head">
+            <span class="title">Signal Strength (dBm)</span>
+            <span id="v_sig" class="val" style="color:#38bdf8;">--</span>
+          </div>
+          <canvas id="c_sig"></canvas>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <span class="title">SNR (dB)</span>
+            <span id="v_snr" class="val" style="color:#4ade80;">--</span>
+          </div>
+          <canvas id="c_snr"></canvas>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <span class="title">Packet Loss (%)</span>
+            <span id="v_loss" class="val" style="color:#fb923c;">--</span>
+          </div>
+          <canvas id="c_loss"></canvas>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <span class="title">Latency (ms)</span>
+            <span id="v_lat" class="val" style="color:#c084fc;">--</span>
+          </div>
+          <canvas id="c_lat"></canvas>
+        </div>
+      </div>
 
-    def classify_row(row):
-        sig_bad = row["Signal_Strength_dBm"] < sig_thresh
-        snr_bad = row["SNR_dB"] < snr_thresh
-        loss_bad = row["Packet_Loss_pct"] > loss_thresh
-        lat_bad = row["Latency_ms"] > lat_thresh
-        z_bad = (
-            row["Signal_Strength_dBm_Z"] > z_thresh
-            or row["SNR_dB_Z"] > z_thresh
-            or row["Packet_Loss_pct_Z"] > z_thresh
-            or row["Latency_ms_Z"] > z_thresh
-        )
+      <script>
+        const CFG = {json.dumps(cfg)};
+        const BUFFER = 180;
 
-        if sig_bad and snr_bad:
-            return "Anomaly", "Weak Signal / Antenna Misalignment"
-        if (not sig_bad) and snr_bad:
-            return "Anomaly", "RF Interference (Good Signal, Low SNR)"
-        if (not sig_bad) and (not snr_bad) and (loss_bad or lat_bad):
-            return "Anomaly", "Network Congestion (High Loss/Latency)"
-        if sig_bad or loss_bad or lat_bad:
-            return "Anomaly", "Threshold Violation"
-        if z_bad:
-            return "Anomaly", "Statistical Spike (Z-Score)"
-        return "Normal", "Healthy Operation"
+        let t = 0;
+        let activeFault = "none";
+        let faultTimer = 0;
 
-    results = df.apply(classify_row, axis=1)
-    df["Status"] = [r[0] for r in results]
-    df["Probable_Cause"] = [r[1] for r in results]
-    return df
+        const data = {{
+          sig: Array(BUFFER).fill(CFG.sigBase),
+          snr: Array(BUFFER).fill(CFG.snrBase),
+          loss: Array(BUFFER).fill(0.9),
+          lat: Array(BUFFER).fill(28.0)
+        }};
 
-# ---------------------------------------------------------
-# Live Updating Fragment
-# ---------------------------------------------------------
-@st.fragment(run_every=f"{update_interval}s" if live_mode else None)
-def render_live_dashboard():
-    if live_mode:
-        new_row = pd.DataFrame([generate_one_sample()])
-        updated = pd.concat([st.session_state["live_df"], new_row], ignore_index=True)
-        st.session_state["live_df"] = updated.tail(max_points).reset_index(drop=True)
+        function nextState() {{
+          t += 0.08;
+          if (CFG.scenario === "Normal Operation") {{
+            activeFault = "none";
+          }} else if (CFG.scenario === "Antenna Misalignment / Coverage Drop") {{
+            activeFault = "misalign";
+          }} else if (CFG.scenario === "RF Interference") {{
+            activeFault = "interf";
+          }} else if (CFG.scenario === "Network Congestion") {{
+            activeFault = "cong";
+          }} else {{
+            // Auto-Mix Random Faults
+            if (faultTimer <= 0) {{
+              const r = Math.random();
+              if (r < 0.14) {{ activeFault = "misalign"; faultTimer = 45; }}
+              else if (r < 0.28) {{ activeFault = "interf"; faultTimer = 45; }}
+              else if (r < 0.42) {{ activeFault = "cong"; faultTimer = 45; }}
+              else {{ activeFault = "none"; faultTimer = 70; }}
+            }} else {{
+              faultTimer--;
+            }}
+          }}
 
-    df = analyze_dataframe(st.session_state["live_df"])
-    anomalies_df = df[df["Status"] == "Anomaly"].copy()
-    latest = df.iloc[-1]
-    prev = df.iloc[-2] if len(df) > 1 else latest
+          // Smooth organic waveform + gentle noise
+          let sig = CFG.sigBase + Math.sin(t) * 1.4 + Math.cos(t * 2.3) * 0.6 + (Math.random() - 0.5) * 1.2;
+          let snr = CFG.snrBase + Math.cos(t * 0.9) * 1.1 + (Math.random() - 0.5) * 0.9;
+          let loss = 0.9 + Math.abs(Math.sin(t * 0.6)) * 0.5 + (Math.random() - 0.5) * 0.3;
+          let lat = 28 + Math.sin(t * 1.1) * 4.5 + (Math.random() - 0.5) * 3.0;
 
-    # Status Banner
-    if latest["Status"] == "Anomaly":
-        st.error(
-            f"🚨 **LIVE ALERT ({latest['Timestamp'].strftime('%H:%M:%S')}):** "
-            f"{latest['Probable_Cause']} | "
-            f"Signal: `{latest['Signal_Strength_dBm']} dBm` | "
-            f"SNR: `{latest['SNR_dB']} dB` | "
-            f"Loss: `{latest['Packet_Loss_pct']}%` | "
-            f"Latency: `{latest['Latency_ms']} ms`"
-        )
-    else:
-        badge = "🟢 LIVE" if live_mode else "⏸️ PAUSED"
-        st.success(
-            f"**{badge} ({latest['Timestamp'].strftime('%H:%M:%S')}):** "
-            "Healthy Operation — جميع مؤشرات الشبكة في الحدود الطبيعية."
-        )
+          // Smoothly transition into fault level
+          const targetSigDrop = activeFault === "misalign" ? 21 : 0;
+          const targetSnrDrop = activeFault === "misalign" ? 16 : (activeFault === "interf" ? 15 : 0);
+          const targetLossAdd = activeFault === "cong" ? 9.5 : (activeFault === "misalign" ? 7.5 : (activeFault === "interf" ? 6.5 : 0));
+          const targetLatAdd  = activeFault === "cong" ? 85 : (activeFault === "misalign" ? 35 : (activeFault === "interf" ? 22 : 0));
 
-    # KPI Cards (Latest Live Value + Delta)
-    c1, c2, c3, c4, c5 = st.columns(5)
-    c1.metric(
-        "Signal Strength",
-        f"{latest['Signal_Strength_dBm']:.1f} dBm",
-        f"{latest['Signal_Strength_dBm'] - prev['Signal_Strength_dBm']:+.1f} dB",
+          const prevSig = data.sig[BUFFER - 1];
+          const prevSnr = data.snr[BUFFER - 1];
+          const prevLoss = data.loss[BUFFER - 1];
+          const prevLat = data.lat[BUFFER - 1];
+
+          sig  = prevSig  * 0.72 + (sig - targetSigDrop)   * 0.28;
+          snr  = prevSnr  * 0.72 + (snr - targetSnrDrop)   * 0.28;
+          loss = prevLoss * 0.72 + (loss + targetLossAdd)  * 0.28;
+          lat  = prevLat  * 0.72 + (lat + targetLatAdd)    * 0.28;
+
+          loss = Math.max(0.1, Math.min(30, loss));
+          lat = Math.max(8, Math.min(180, lat));
+
+          data.sig.push(sig);  data.sig.shift();
+          data.snr.push(snr);  data.snr.shift();
+          data.loss.push(loss); data.loss.shift();
+          data.lat.push(lat);  data.lat.shift();
+
+          // Live rule-based classification
+          const sigBad  = sig  < CFG.sigThresh;
+          const snrBad  = snr  < CFG.snrThresh;
+          const lossBad = loss > CFG.lossThresh;
+          const latBad  = lat  > CFG.latThresh;
+
+          let msg = "🟢 LIVE — Healthy Operation";
+          let isAlert = false;
+          if (sigBad && snrBad) {{
+            msg = "🚨 ALERT: Weak Signal / Antenna Misalignment"; isAlert = true;
+          }} else if (!sigBad && snrBad) {{
+            msg = "🚨 ALERT: RF Interference (Good Signal, Low SNR)"; isAlert = true;
+          }} else if (!sigBad && !snrBad && (lossBad || latBad)) {{
+            msg = "🚨 ALERT: Network Congestion (High Loss / Latency)"; isAlert = true;
+          }} else if (sigBad || lossBad || latBad) {{
+            msg = "🚨 ALERT: Threshold Violation"; isAlert = true;
+          }}
+
+          const banner = document.getElementById("statusBanner");
+          banner.className = isAlert ? "banner alert" : "banner";
+          document.getElementById("statusText").textContent = msg;
+          document.getElementById("clockText").textContent = new Date().toLocaleTimeString();
+
+          document.getElementById("v_sig").textContent  = sig.toFixed(1) + " dBm";
+          document.getElementById("v_snr").textContent  = snr.toFixed(1) + " dB";
+          document.getElementById("v_loss").textContent = loss.toFixed(2) + " %";
+          document.getElementById("v_lat").textContent  = lat.toFixed(1) + " ms";
+        }}
+
+        function drawPlot(canvasId, series, minY, maxY, color, thresh, isLowBad) {{
+          const canvas = document.getElementById(canvasId);
+          const dpr = window.devicePixelRatio || 1;
+          const rect = canvas.getBoundingClientRect();
+          if (canvas.width !== Math.floor(rect.width * dpr) || canvas.height !== Math.floor(rect.height * dpr)) {{
+            canvas.width = Math.floor(rect.width * dpr);
+            canvas.height = Math.floor(rect.height * dpr);
+          }}
+          const ctx = canvas.getContext("2d");
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          const W = rect.width;
+          const H = rect.height;
+          ctx.clearRect(0, 0, W, H);
+
+          const padL = 38, padR = 8, padT = 8, padB = 10;
+          const plotW = W - padL - padR;
+          const plotH = H - padT - padB;
+
+          const toY = (v) => padT + plotH * (1 - (v - minY) / (maxY - minY));
+
+          // Subtle grid lines
+          ctx.strokeStyle = "#1f2937";
+          ctx.lineWidth = 1;
+          ctx.fillStyle = "#94a3b8";
+          ctx.font = "10px system-ui";
+          for (let i = 0; i <= 4; i++) {{
+            const y = padT + (plotH * i) / 4;
+            const val = maxY - ((maxY - minY) * i) / 4;
+            ctx.beginPath();
+            ctx.moveTo(padL, y);
+            ctx.lineTo(W - padR, y);
+            ctx.stroke();
+            ctx.fillText(val.toFixed(0), 2, y + 3);
+          }}
+
+          // Threshold dashed line
+          const ty = Math.max(padT, Math.min(H - padB, toY(thresh)));
+          ctx.save();
+          ctx.setLineDash([5, 5]);
+          ctx.strokeStyle = "#ef4444";
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(padL, ty);
+          ctx.lineTo(W - padR, ty);
+          ctx.stroke();
+          ctx.restore();
+
+          // Smooth moving line
+          ctx.beginPath();
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 2.2;
+          for (let i = 0; i < series.length; i++) {{
+            const x = padL + (plotW * i) / (series.length - 1);
+            const y = Math.max(padT, Math.min(H - padB, toY(series[i])));
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          }}
+          ctx.stroke();
+
+          // Red anomaly markers
+          ctx.fillStyle = "#ef4444";
+          for (let i = 0; i < series.length; i += 3) {{
+            const v = series[i];
+            const bad = isLowBad ? v < thresh : v > thresh;
+            if (bad) {{
+              const x = padL + (plotW * i) / (series.length - 1);
+              const y = Math.max(padT, Math.min(H - padB, toY(v)));
+              ctx.beginPath();
+              ctx.arc(x, y, 2.8, 0, Math.PI * 2);
+              ctx.fill();
+            }}
+          }}
+        }}
+
+        let frameCount = 0;
+        const stepEvery = Math.max(1, 6 - CFG.speed);
+
+        function loop() {{
+          frameCount++;
+          if (frameCount % stepEvery === 0) {{
+            nextState();
+          }}
+          drawPlot("c_sig",  data.sig,  -105, -40, "#38bdf8", CFG.sigThresh,  true);
+          drawPlot("c_snr",  data.snr,     0,  40, "#4ade80", CFG.snrThresh,  true);
+          drawPlot("c_loss", data.loss,    0,  22, "#fb923c", CFG.lossThresh, false);
+          drawPlot("c_lat",  data.lat,     0, 170, "#c084fc", CFG.latThresh,  false);
+          requestAnimationFrame(loop);
+        }}
+        loop();
+      </script>
+    </body>
+    </html>
+    """
+    components.html(html_code, height=475, scrolling=False)
+
+# ---------- TAB 2: 2D & 3D RADIATION PATTERN ----------
+with tab2:
+    st.subheader(f"{antenna_type} — {frequency_ghz} GHz")
+    col_2d, col_3d = st.columns(2)
+    theta_deg = np.linspace(0, 360, 361)
+    theta_rad = np.deg2rad(theta_deg)
+
+    healthy_r = calc_pattern(theta_rad, antenna_type, shift_deg=0.0) * base_gain_dbi
+    degraded_factor = max(0.35, 1.0 - (gain_penalty_db / 18.0))
+    current_r = (
+        calc_pattern(theta_rad, antenna_type, shift_deg=tilt_angle)
+        * base_gain_dbi
+        * degraded_factor
     )
-    c2.metric(
-        "SNR",
-        f"{latest['SNR_dB']:.1f} dB",
-        f"{latest['SNR_dB'] - prev['SNR_dB']:+.1f} dB",
-    )
-    c3.metric(
-        "Packet Loss",
-        f"{latest['Packet_Loss_pct']:.2f} %",
-        f"{latest['Packet_Loss_pct'] - prev['Packet_Loss_pct']:+.2f} %",
-        delta_color="inverse",
-    )
-    c4.metric(
-        "Latency",
-        f"{latest['Latency_ms']:.1f} ms",
-        f"{latest['Latency_ms'] - prev['Latency_ms']:+.1f} ms",
-        delta_color="inverse",
-    )
-    c5.metric("Anomalies in Window", f"{len(anomalies_df)} / {len(df)}")
 
-    active_fault_ratio = len(anomalies_df) / len(df)
-    gain_penalty_db = min(10.0, active_fault_ratio * 15.0 + tilt_loss_db * 0.4)
-
-    # Tabs
-    tab1, tab2, tab3, tab4 = st.tabs(
-        [
-            "📈 Live Network Metrics",
-            "📶 Antenna Radiation Pattern (2D & 3D)",
-            "🗺️ 2D Coverage Map",
-            "🚨 Alerts Log & Dataset",
-        ]
-    )
-
-    with tab1:
-        fig = make_subplots(
-            rows=2,
-            cols=2,
-            subplot_titles=(
-                "Signal Strength (dBm)",
-                "SNR (dB)",
-                "Packet Loss (%)",
-                "Latency (ms)",
-            ),
-        )
-        metrics = [
-            ("Signal_Strength_dBm", sig_thresh, 1, 1, "#1f77b4"),
-            ("SNR_dB", snr_thresh, 1, 2, "#2ca02c"),
-            ("Packet_Loss_pct", loss_thresh, 2, 1, "#ff7f0e"),
-            ("Latency_ms", lat_thresh, 2, 2, "#9467bd"),
-        ]
-        for col, thresh, r, c, color in metrics:
-            fig.add_trace(
-                go.Scatter(
-                    x=df["Timestamp"],
-                    y=df[col],
-                    mode="lines+markers",
-                    marker=dict(size=4, color=color),
-                    line=dict(color=color, width=2),
-                    showlegend=False,
-                ),
-                row=r,
-                col=c,
+    with col_2d:
+        fig_polar = go.Figure()
+        fig_polar.add_trace(
+            go.Scatterpolar(
+                r=healthy_r,
+                theta=theta_deg,
+                mode="lines",
+                name="Healthy Baseline",
+                line=dict(color="#1f77b4", dash="dash", width=2),
             )
-            fig.add_trace(
-                go.Scatter(
-                    x=anomalies_df["Timestamp"],
-                    y=anomalies_df[col],
-                    mode="markers",
-                    marker=dict(color="red", size=8, symbol="circle"),
-                    showlegend=False,
-                ),
-                row=r,
-                col=c,
-            )
-            fig.add_hline(y=thresh, line_dash="dash", line_color="red", row=r, col=c)
-
-        fig.update_layout(height=580, margin=dict(l=20, r=20, t=40, b=20))
-        st.plotly_chart(fig, use_container_width=True, key="live_ts")
-
-    with tab2:
-        col_2d, col_3d = st.columns(2)
-        theta_deg = np.linspace(0, 360, 361)
-        theta_rad = np.deg2rad(theta_deg)
-
-        healthy_r = calc_pattern(theta_rad, antenna_type, shift_deg=0.0) * base_gain_dbi
-        degraded_factor = max(0.35, 1.0 - (gain_penalty_db / 18.0))
-        current_r = (
-            calc_pattern(theta_rad, antenna_type, shift_deg=tilt_angle)
-            * base_gain_dbi
-            * degraded_factor
         )
+        fig_polar.add_trace(
+            go.Scatterpolar(
+                r=current_r,
+                theta=theta_deg,
+                mode="lines",
+                fill="toself",
+                fillcolor="rgba(255, 99, 71, 0.25)",
+                name="Current State",
+                line=dict(color="tomato", width=2.5),
+            )
+        )
+        fig_polar.update_layout(
+            title="2D Azimuth Radiation Pattern",
+            height=440,
+            margin=dict(l=30, r=30, t=50, b=30),
+        )
+        st.plotly_chart(fig_polar, use_container_width=True)
 
-        with col_2d:
-            fig_polar = go.Figure()
-            fig_polar.add_trace(
-                go.Scatterpolar(
-                    r=healthy_r,
-                    theta=theta_deg,
-                    mode="lines",
-                    name="Healthy Baseline",
-                    line=dict(color="#1f77b4", dash="dash", width=2),
+    with col_3d:
+        th = np.linspace(0, np.pi, 50)
+        ph = np.linspace(0, 2 * np.pi, 50)
+        TH, PH = np.meshgrid(th, ph)
+
+        if antenna_type == "Dipole (Omnidirectional)":
+            R = (np.sin(TH) ** 1.2) * degraded_factor
+        elif antenna_type == "Microstrip Patch (Directional)":
+            R = (np.maximum(0.0, np.cos(TH - np.deg2rad(tilt_angle))) ** 2.0) * degraded_factor
+        else:
+            R = (np.maximum(0.0, np.cos(TH - np.deg2rad(tilt_angle))) ** 4.0) * degraded_factor
+
+        X = R * np.sin(TH) * np.cos(PH)
+        Y = R * np.sin(TH) * np.sin(PH)
+        Z = R * np.cos(TH)
+
+        fig_3d = go.Figure(
+            data=[
+                go.Surface(
+                    x=X,
+                    y=Y,
+                    z=Z,
+                    surfacecolor=R,
+                    colorscale="Turbo",
+                    showscale=False,
                 )
-            )
-            fig_polar.add_trace(
-                go.Scatterpolar(
-                    r=current_r,
-                    theta=theta_deg,
-                    mode="lines",
-                    fill="toself",
-                    fillcolor="rgba(255, 99, 71, 0.25)",
-                    name="Live State",
-                    line=dict(color="tomato", width=2.5),
-                )
-            )
-            fig_polar.update_layout(
-                title="2D Azimuth Radiation Pattern",
-                height=440,
-                margin=dict(l=30, r=30, t=50, b=30),
-            )
-            st.plotly_chart(fig_polar, use_container_width=True, key="live_polar")
-
-        with col_3d:
-            th = np.linspace(0, np.pi, 50)
-            ph = np.linspace(0, 2 * np.pi, 50)
-            TH, PH = np.meshgrid(th, ph)
-
-            if antenna_type == "Dipole (Omnidirectional)":
-                R = (np.sin(TH) ** 1.2) * degraded_factor
-            elif antenna_type == "Microstrip Patch (Directional)":
-                R = (np.maximum(0.0, np.cos(TH - np.deg2rad(tilt_angle))) ** 2.0) * degraded_factor
-            else:
-                R = (np.maximum(0.0, np.cos(TH - np.deg2rad(tilt_angle))) ** 4.0) * degraded_factor
-
-            X = R * np.sin(TH) * np.cos(PH)
-            Y = R * np.sin(TH) * np.sin(PH)
-            Z = R * np.cos(TH)
-
-            fig_3d = go.Figure(
-                data=[
-                    go.Surface(
-                        x=X,
-                        y=Y,
-                        z=Z,
-                        surfacecolor=R,
-                        colorscale="Turbo",
-                        showscale=False,
-                    )
-                ]
-            )
-            fig_3d.update_layout(
-                title="3D Radiation Lobe Shape",
-                height=440,
-                margin=dict(l=10, r=10, t=50, b=10),
-            )
-            st.plotly_chart(fig_3d, use_container_width=True, key="live_3d")
-
-        st.info(
-            f"**Live Gain Penalty:** `{gain_penalty_db:.2f} dB` | "
-            f"**Tilt Angle:** `{tilt_angle}°`"
+            ]
         )
-
-    with tab3:
-        grid = np.linspace(-50, 50, 71)
-        XX, YY = np.meshgrid(grid, grid)
-        dist = np.maximum(np.sqrt(XX**2 + YY**2), 2.0)
-        angles = np.arctan2(YY, XX)
-
-        dir_pat = calc_pattern(angles, antenna_type, shift_deg=tilt_angle)
-        eff_gain = base_gain_dbi * dir_pat - gain_penalty_db
-        path_loss_grid = 20 * np.log10(dist) + 20 * np.log10(frequency_ghz * 1e9) - 147.55
-        rssi_grid = np.clip(tx_power_dbm + eff_gain - path_loss_grid - 18.0, -110, -30)
-
-        fig_hm = go.Figure(
-            data=go.Heatmap(
-                z=rssi_grid,
-                x=grid,
-                y=grid,
-                colorscale="Viridis",
-                colorbar=dict(title="RSSI (dBm)"),
-            )
+        fig_3d.update_layout(
+            title="3D Radiation Lobe Shape",
+            height=440,
+            margin=dict(l=10, r=10, t=50, b=10),
         )
-        fig_hm.add_trace(
-            go.Scatter(
-                x=[0],
-                y=[0],
-                mode="markers+text",
-                text=["Antenna"],
-                textposition="top center",
-                marker=dict(color="red", size=12, symbol="x"),
-                showlegend=False,
-            )
-        )
-        fig_hm.update_layout(
-            xaxis_title="X Position (m)",
-            yaxis_title="Y Position (m)",
-            height=500,
-            margin=dict(l=20, r=20, t=30, b=20),
-        )
-        st.plotly_chart(fig_hm, use_container_width=True, key="live_hm")
+        st.plotly_chart(fig_3d, use_container_width=True)
 
-    with tab4:
-        st.subheader(f"Live Alerts Log ({len(anomalies_df)} events in current window)")
-        if len(anomalies_df) > 0:
-            display_df = anomalies_df[
+    st.info(
+        f"**Effective Gain Penalty:** `{gain_penalty_db:.2f} dB` | "
+        f"**Misalignment Tilt:** `{tilt_angle}°`"
+    )
+
+# ---------- TAB 3: 2D COVERAGE HEATMAP ----------
+with tab3:
+    st.subheader("2D Signal Coverage Heatmap (100m × 100m Area)")
+    grid = np.linspace(-50, 50, 71)
+    XX, YY = np.meshgrid(grid, grid)
+    dist = np.maximum(np.sqrt(XX**2 + YY**2), 2.0)
+    angles = np.arctan2(YY, XX)
+
+    dir_pat = calc_pattern(angles, antenna_type, shift_deg=tilt_angle)
+    eff_gain = base_gain_dbi * dir_pat - gain_penalty_db
+    path_loss_grid = 20 * np.log10(dist) + 20 * np.log10(frequency_ghz * 1e9) - 147.55
+    rssi_grid = np.clip(tx_power_dbm + eff_gain - path_loss_grid - 18.0, -110, -30)
+
+    fig_hm = go.Figure(
+        data=go.Heatmap(
+            z=rssi_grid,
+            x=grid,
+            y=grid,
+            colorscale="Viridis",
+            colorbar=dict(title="RSSI (dBm)"),
+        )
+    )
+    fig_hm.add_trace(
+        go.Scatter(
+            x=[0],
+            y=[0],
+            mode="markers+text",
+            text=["Antenna"],
+            textposition="top center",
+            marker=dict(color="red", size=12, symbol="x"),
+            showlegend=False,
+        )
+    )
+    fig_hm.update_layout(
+        xaxis_title="X Position (m)",
+        yaxis_title="Y Position (m)",
+        height=500,
+        margin=dict(l=20, r=20, t=30, b=20),
+    )
+    st.plotly_chart(fig_hm, use_container_width=True)
+
+# ---------- TAB 4: ALERTS LOG & DATASET ----------
+with tab4:
+    st.subheader(f"Detected Alerts Snapshot ({len(anomalies_df)} events / {len(df)} samples)")
+    if len(anomalies_df) > 0:
+        st.dataframe(
+            anomalies_df[
                 [
                     "Timestamp",
                     "Signal_Strength_dBm",
@@ -433,18 +604,16 @@ def render_live_dashboard():
                     "Latency_ms",
                     "Probable_Cause",
                 ]
-            ].sort_values("Timestamp", ascending=False)
-            st.dataframe(display_df, use_container_width=True)
-        else:
-            st.success("No anomalies in the current live window.")
-
-        csv_data = df.to_csv(index=False).encode("utf-8")
-        st.download_button(
-            label="⬇️ Download Current Live Dataset (CSV)",
-            data=csv_data,
-            file_name="live_wireless_antenna_dataset.csv",
-            mime="text/csv",
-            key="live_csv_btn",
+            ].sort_values("Timestamp", ascending=False),
+            use_container_width=True,
         )
+    else:
+        st.success("No anomalies detected under current thresholds!")
 
-render_live_dashboard()
+    csv_data = df.to_csv(index=False).encode("utf-8")
+    st.download_button(
+        label="⬇️ Download Full Dataset (CSV)",
+        data=csv_data,
+        file_name="wireless_network_antenna_dataset.csv",
+        mime="text/csv",
+    )
