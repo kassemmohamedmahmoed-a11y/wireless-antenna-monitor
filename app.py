@@ -105,6 +105,13 @@ st.markdown(
         color: #f8fafc !important;
       }
 
+      div[data-testid="stMetric"] {
+        background: rgba(15, 23, 42, 0.82);
+        border: 1px solid #1e293b;
+        border-radius: 10px;
+        padding: 10px 14px;
+      }
+
       div[data-testid="stAlert"] {
         background: rgba(15, 23, 42, 0.85);
         border: 1px solid #1e293b;
@@ -134,12 +141,52 @@ st.markdown(
 )
 
 # ---------------------------------------------------------
+# Verified CST Studio Suite 2025 Farfield Data (Phi=0.0, f=2.4 GHz)
+# ---------------------------------------------------------
+CST_THETA_POS = np.arange(0, 185, 5, dtype=float)
+CST_DIR_POS = np.array(
+    [
+        6.1484042343969, 6.1143881873127, 6.0127113862927, 5.8444857950654,
+        5.6115587417929, 5.3165034071993, 4.9626041342081, 4.5538351228376,
+        4.0948306085550, 3.5908442307238, 3.0476951424078, 2.4716987587964,
+        1.8695812613757, 1.2483795028113, 0.6154778809994, -0.022064806450722,
+        -0.65677028968612, -1.2813219963006, -1.8883988635291, -2.4705647793310,
+        -3.0200665818423, -3.5286335704920, -3.9873672202164, -4.3871620071853,
+        -4.7183703606875, -4.9735219368078, -5.1480079237910, -5.2420211861981,
+        -5.2616236418570, -5.2186730939807, -5.1295316825393, -5.0129696745864,
+        -4.8879083059885, -4.7715299784125, -4.6779877133133, -4.6176797450899,
+        -4.5969210293075,
+    ],
+    dtype=float,
+)
+
+# Full -180 to +180 symmetric pattern (73 exact CST points)
+CST_THETA_FULL = np.concatenate([-CST_THETA_POS[:0:-1], CST_THETA_POS])
+CST_DIR_FULL = np.concatenate([CST_DIR_POS[:0:-1], CST_DIR_POS])
+
+CST_RAD_EFF_DB = -3.183
+CST_TOT_EFF_DB = -4.370
+CST_DIRECTIVITY_DBI = 6.148
+CST_REALIZED_GAIN_DBI = CST_DIRECTIVITY_DBI + CST_TOT_EFF_DB  # 1.778 dBi
+CST_IEEE_GAIN_DBI = CST_DIRECTIVITY_DBI + CST_RAD_EFF_DB      # 2.965 dBi
+CST_MESH_CELLS = 202_500
+
+def cst_directivity_at_deg(angles_deg):
+    """Wrap angles to [-180, 180] and interpolate exact CST Phi=0.0 directivity (dBi)."""
+    wrapped = ((angles_deg + 180.0) % 360.0) - 180.0
+    return np.interp(wrapped, CST_THETA_FULL, CST_DIR_FULL)
+
+# ---------------------------------------------------------
 # Sidebar Controls
 # ---------------------------------------------------------
 st.sidebar.markdown("### Antenna Configuration")
 antenna_type = st.sidebar.selectbox(
     "Antenna Type",
-    ["Microstrip Patch (Directional)", "Dipole (Omnidirectional)", "Sector Antenna (High-Gain)"],
+    [
+        "Microstrip Patch — CST 2.4 GHz (FR-4)",
+        "Dipole (Omnidirectional)",
+        "Sector Antenna (High-Gain)",
+    ],
 )
 frequency_ghz = st.sidebar.selectbox("Frequency (GHz)", [2.4, 3.5, 5.8], index=0)
 tx_power_dbm = st.sidebar.slider("Transmit Power (dBm)", 10, 30, 20, step=1)
@@ -169,36 +216,38 @@ st.sidebar.markdown("### Stream Control")
 scroll_speed = st.sidebar.slider("Wave Speed", 1, 5, 2)
 
 # ---------------------------------------------------------
-# Realistic Link Budget Baseline (50 m)
+# Link Budget Baseline (50 m) — Grounded in CST Realized Gain
 # ---------------------------------------------------------
 gain_map = {
-    "Microstrip Patch (Directional)": 8.0,
+    "Microstrip Patch — CST 2.4 GHz (FR-4)": CST_REALIZED_GAIN_DBI,
     "Dipole (Omnidirectional)": 2.15,
     "Sector Antenna (High-Gain)": 14.0,
 }
 base_gain_dbi = gain_map[antenna_type]
 
 fspl_50m = 20 * np.log10(50) + 20 * np.log10(frequency_ghz * 1e9) - 147.55
-baseline_rssi = tx_power_dbm + base_gain_dbi - fspl_50m - 18.0
+# Light indoor/outdoor fading margin (~12 dB)
+baseline_rssi = tx_power_dbm + base_gain_dbi - fspl_50m - 12.0
 baseline_snr = max(16.0, baseline_rssi + 90.0)
 
 tilt_loss_db = 0.0
-if antenna_type != "Dipole (Omnidirectional)":
+if antenna_type == "Microstrip Patch — CST 2.4 GHz (FR-4)":
+    tilt_loss_db = max(0.0, CST_DIRECTIVITY_DBI - float(cst_directivity_at_deg(tilt_angle)))
+elif antenna_type == "Sector Antenna (High-Gain)":
     tilt_loss_db = min(22.0, (abs(tilt_angle) / 60.0) ** 1.4 * 22.0)
 
 eff_sig_base = baseline_rssi - tilt_loss_db
 eff_snr_base = baseline_snr - tilt_loss_db * 0.85
 
-def calc_pattern(angle_rad, ant_type, shift_deg=0.0):
-    a = angle_rad - np.deg2rad(shift_deg)
-    if ant_type == "Microstrip Patch (Directional)":
-        pat = np.maximum(0.0, np.cos(a)) ** 2.2
-        return pat * 0.92 + 0.08
+def pattern_dbi(angles_deg, ant_type, shift_deg=0.0):
+    shifted = angles_deg - shift_deg
+    if ant_type == "Microstrip Patch — CST 2.4 GHz (FR-4)":
+        return cst_directivity_at_deg(shifted)
     elif ant_type == "Dipole (Omnidirectional)":
-        return np.full_like(a, 0.95)
+        return np.full_like(np.asarray(shifted, dtype=float), 2.15)
     else:
-        pat = np.maximum(0.0, np.cos(a)) ** 4.5
-        return pat * 0.95 + 0.05
+        pat = np.maximum(0.03, np.maximum(0.0, np.cos(np.deg2rad(shifted))) ** 4.5)
+        return 14.0 + 10.0 * np.log10(pat)
 
 # ---------------------------------------------------------
 # Snapshot Dataset for Alerts Log & CSV
@@ -277,7 +326,7 @@ df["Probable_Cause"] = [r[1] for r in res]
 anomalies_df = df[df["Status"] == "Anomaly"].copy()
 
 active_fault_ratio = len(anomalies_df) / len(df)
-gain_penalty_db = min(10.0, active_fault_ratio * 15.0 + tilt_loss_db * 0.4)
+gain_penalty_db = min(10.0, active_fault_ratio * 12.0 + tilt_loss_db * 0.4)
 
 # ---------------------------------------------------------
 # Tabs
@@ -285,7 +334,7 @@ gain_penalty_db = min(10.0, active_fault_ratio * 15.0 + tilt_loss_db * 0.4)
 tab1, tab2, tab3, tab4 = st.tabs(
     [
         "Real-Time Telemetry",
-        "Radiation Pattern",
+        "Radiation Pattern (CST)",
         "Coverage Map",
         "Alerts & Export",
     ]
@@ -595,50 +644,55 @@ with tab1:
     """
     components.html(html_code, height=430, scrolling=False)
 
-# ---------- TAB 2: 2D & 3D RADIATION PATTERN ----------
+# ---------- TAB 2: REAL CST 2D & 3D RADIATION PATTERN ----------
 with tab2:
+    if antenna_type == "Microstrip Patch — CST 2.4 GHz (FR-4)":
+        m1, m2, m3, m4, m5 = st.columns(5)
+        m1.metric("Peak Directivity", f"{CST_DIRECTIVITY_DBI:.3f} dBi")
+        m2.metric("Realized Gain", f"{CST_REALIZED_GAIN_DBI:.2f} dBi")
+        m3.metric("Rad. Efficiency", f"{CST_RAD_EFF_DB:.3f} dB", "48.1%")
+        m4.metric("Total Efficiency", f"{CST_TOT_EFF_DB:.3f} dB", "36.6%")
+        m5.metric("Best S1,1", "-14.9 dB", "at 2.33 GHz")
+
     col_2d, col_3d = st.columns(2)
     theta_deg = np.linspace(0, 360, 361)
-    theta_rad = np.deg2rad(theta_deg)
 
-    healthy_r = calc_pattern(theta_rad, antenna_type, shift_deg=0.0) * base_gain_dbi
-    degraded_factor = max(0.35, 1.0 - (gain_penalty_db / 18.0))
-    current_r = (
-        calc_pattern(theta_rad, antenna_type, shift_deg=tilt_angle)
-        * base_gain_dbi
-        * degraded_factor
-    )
+    baseline_dbi = pattern_dbi(theta_deg, antenna_type, shift_deg=0.0)
+    active_dbi = pattern_dbi(theta_deg, antenna_type, shift_deg=tilt_angle) - (gain_penalty_db * 0.5)
 
     with col_2d:
         fig_polar = go.Figure()
         fig_polar.add_trace(
             go.Scatterpolar(
-                r=healthy_r,
+                r=baseline_dbi,
                 theta=theta_deg,
                 mode="lines",
-                name="Baseline",
+                name="CST Baseline (Phi=0.0°)" if "CST" in antenna_type else "Baseline",
                 line=dict(color="#38bdf8", dash="dash", width=2),
             )
         )
         fig_polar.add_trace(
             go.Scatterpolar(
-                r=current_r,
+                r=active_dbi,
                 theta=theta_deg,
                 mode="lines",
                 fill="toself",
                 fillcolor="rgba(244, 63, 94, 0.22)",
-                name="Active",
+                name="Active State",
                 line=dict(color="#fb7185", width=2.5),
             )
         )
         fig_polar.update_layout(
-            title=dict(text="2D Azimuth Pattern", font=dict(color="#e2e8f0", size=14)),
+            title=dict(
+                text="2D Polar Directivity (dBi) — Phi = 0.0°",
+                font=dict(color="#e2e8f0", size=14),
+            ),
             paper_bgcolor="rgba(15, 23, 42, 0.82)",
             font=dict(color="#94a3b8"),
             polar=dict(
                 bgcolor="rgba(9, 14, 24, 0.9)",
-                radialaxis=dict(gridcolor="#1e293b", linecolor="#334155"),
-                angularaxis=dict(gridcolor="#1e293b", linecolor="#334155"),
+                radialaxis=dict(range=[-10, 15 if "Sector" in antenna_type else 8], gridcolor="#1e293b", linecolor="#334155"),
+                angularaxis=dict(direction="clockwise", rotation=90, gridcolor="#1e293b", linecolor="#334155"),
             ),
             height=450,
             margin=dict(l=35, r=35, t=50, b=30),
@@ -646,33 +700,37 @@ with tab2:
         st.plotly_chart(fig_polar, use_container_width=True)
 
     with col_3d:
-        th = np.linspace(0, np.pi, 50)
-        ph = np.linspace(0, 2 * np.pi, 50)
-        TH, PH = np.meshgrid(th, ph)
+        th_deg = np.linspace(0, 180, 55)
+        ph_deg = np.linspace(0, 360, 55)
+        TH_D, PH_D = np.meshgrid(th_deg, ph_deg)
+        TH_R = np.deg2rad(TH_D)
+        PH_R = np.deg2rad(PH_D)
 
         if antenna_type == "Dipole (Omnidirectional)":
-            R = (np.sin(TH) ** 1.2) * degraded_factor
-        elif antenna_type == "Microstrip Patch (Directional)":
-            R = (np.maximum(0.0, np.cos(TH - np.deg2rad(tilt_angle))) ** 2.0) * degraded_factor
+            R_dbi = 2.15 + 10.0 * np.log10(np.maximum(0.05, np.sin(TH_R) ** 1.2))
+            R_vis = np.maximum(0.05, np.sin(TH_R) ** 1.2)
         else:
-            R = (np.maximum(0.0, np.cos(TH - np.deg2rad(tilt_angle))) ** 4.0) * degraded_factor
+            R_dbi = pattern_dbi(TH_D, antenna_type, shift_deg=tilt_angle)
+            R_vis = np.maximum(0.08, (R_dbi + 10.0) / (24.0 if "Sector" in antenna_type else 16.5))
 
-        X = R * np.sin(TH) * np.cos(PH)
-        Y = R * np.sin(TH) * np.sin(PH)
-        Z = R * np.cos(TH)
+        R_vis = R_vis * max(0.45, 1.0 - gain_penalty_db / 22.0)
+
+        X = R_vis * np.sin(TH_R) * np.cos(PH_R)
+        Y = R_vis * np.sin(TH_R) * np.sin(PH_R)
+        Z = R_vis * np.cos(TH_R)
 
         fig_3d = go.Figure(
             data=[
                 go.Surface(
                     x=X, y=Y, z=Z,
-                    surfacecolor=R,
+                    surfacecolor=R_dbi,
                     colorscale="Turbo",
-                    showscale=False,
+                    colorbar=dict(title="dBi", len=0.75),
                 )
             ]
         )
         fig_3d.update_layout(
-            title=dict(text="3D Radiation Lobe", font=dict(color="#e2e8f0", size=14)),
+            title=dict(text="3D Directivity Lobe (CST Data)", font=dict(color="#e2e8f0", size=14)),
             paper_bgcolor="rgba(15, 23, 42, 0.82)",
             font=dict(color="#94a3b8"),
             scene=dict(
@@ -685,19 +743,24 @@ with tab2:
         )
         st.plotly_chart(fig_3d, use_container_width=True)
 
-    st.info(f"Gain Penalty: **{gain_penalty_db:.2f} dB**  |  Tilt Angle: **{tilt_angle}°**  |  Antenna: **{antenna_type}**  |  Frequency: **{frequency_ghz} GHz**")
+    st.info(
+        f"Source: **CST Studio Suite 2025 (FR-4, {CST_MESH_CELLS:,} cells)**  |  "
+        f"S1,1 @ 2.4 GHz: **-6.3 dB**  |  IEEE Gain: **{CST_IEEE_GAIN_DBI:.2f} dBi**  |  "
+        f"Tilt Loss: **{tilt_loss_db:.2f} dB**"
+    )
 
 # ---------- TAB 3: 2D COVERAGE HEATMAP ----------
 with tab3:
     grid = np.linspace(-50, 50, 71)
     XX, YY = np.meshgrid(grid, grid)
     dist = np.maximum(np.sqrt(XX**2 + YY**2), 2.0)
-    angles = np.arctan2(YY, XX)
+    angles_deg = np.rad2deg(np.arctan2(YY, XX))
 
-    dir_pat = calc_pattern(angles, antenna_type, shift_deg=tilt_angle)
-    eff_gain = base_gain_dbi * dir_pat - gain_penalty_db
+    dir_dbi_grid = pattern_dbi(angles_deg, antenna_type, shift_deg=tilt_angle)
+    eff_loss_db = CST_TOT_EFF_DB if "CST" in antenna_type else 0.0
+    eff_gain = dir_dbi_grid + eff_loss_db - gain_penalty_db * 0.5
     path_loss_grid = 20 * np.log10(dist) + 20 * np.log10(frequency_ghz * 1e9) - 147.55
-    rssi_grid = np.clip(tx_power_dbm + eff_gain - path_loss_grid - 18.0, -110, -30)
+    rssi_grid = np.clip(tx_power_dbm + eff_gain - path_loss_grid - 12.0, -110, -30)
 
     fig_hm = go.Figure(
         data=go.Heatmap(
